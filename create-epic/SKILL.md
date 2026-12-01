@@ -1,6 +1,6 @@
 ---
 name: create-epic
-description: Draft and create an epic in Jira or Asana. Use when the user asks to create, write, or draft an epic, epic description, or epic overview, including an Asana equivalent such as a project or parent task that groups several tasks.
+description: Draft and create an epic in Asana (the default) or Jira. Use when the user asks to create, write, or draft an epic, epic description, or epic overview, including an Asana equivalent such as a project or parent task that groups several tasks.
 ---
 
 # Create Epic
@@ -22,17 +22,17 @@ An epic that fails the litmus turns into a design doc. A reader should be able t
 
 ## Step 0: Pick the tracker and load config
 
-1. **Tracker.** Use the one the user names. If they don't, infer it from available tools (Atlassian MCP -> Jira, Asana MCP -> Asana). If both or neither are available, ask.
-2. **Project config.** Look for defaults in the repo's agent instructions (AGENTS.md / CLAUDE.md): default project key or Asana project/workspace, parent-level rules, custom field IDs. If none exist, ask for what's missing. Never invent a project.
+1. **Tracker.** Default to **Asana**. Use Jira only when the user names it or points at a Jira key or URL. If the Asana tools aren't available, say so and ask. Then read the matching file in [trackers/](trackers/) ([jira.md](trackers/jira.md), [asana.md](trackers/asana.md)). It holds the tracker-specific calls for every step below. Don't read the others.
+2. **Project config.** The tracker file holds the defaults: workspace, project, title prefix, parent rules, fields. The repo's agent instructions (AGENTS.md / CLAUDE.md) override them where they differ. Ask for anything still missing. Never invent a project.
 
 ---
 
 ## Step 1: Resolve the parent
 
-Many orgs require epics to sit under a higher-level item (Jira Initiative, Asana Portfolio or Goal). **Before drafting anything**, check whether the user's prompt names one (a key like `ABC-28`, a URL, or an Asana link).
+Whether an epic needs a parent depends on the tracker. Jira usually puts epics under an Initiative. Asana epics follow whatever the workspace's existing epics do. The tracker file says how to tell. **Before drafting anything**, check whether the user's prompt names one (a key like `ABC-28`, a URL, or an Asana link).
 
-- **Named** -> verify it is the expected type (see tracker section below).
-- **Not named** -> if the org requires a parent, ask for it. Don't search on the user's behalf and don't guess. If the org doesn't use parents, skip.
+- **Named** -> verify it is the expected type, per the tracker file.
+- **Not named** -> if the tracker file requires a parent, ask for it. Don't search on the user's behalf and don't guess. If it doesn't, skip this step.
 - **"Standalone"** -> create without a parent **only** when the user explicitly says so. Silence is never a yes.
 
 ---
@@ -49,13 +49,13 @@ Many orgs require epics to sit under a higher-level item (Jira Initiative, Asana
 
 1. **Gather context.** Read what the user provided: linked docs, tickets, designs, prior research. Fetch the parent to see the goal the epic serves.
 2. **Ask when input is thin.** If you only have a title or a vague theme, ask targeted questions about the goal, why now, and what success looks like. Don't invent Background.
-3. **Check for overlap.** Search for similar epics under the same parent (or in the same project). Surface likely matches and let the user decide.
+3. **Check for overlap.** Search for similar epics under the same parent (or in the same project), using the tracker file's query. Surface likely matches and let the user decide.
 4. **Draft each section below**, in order. Drop a section when it has nothing real to say.
 5. **Run the litmus** on every sentence. Plans move to child work.
 6. **Run the "Always" checklist.**
-7. **Present the draft.** Show the title, parent (or "standalone"), the project/workspace, and the description in a markdown code block. Propose a title and offer an alternative if the first is weak.
-8. **Confirm before creating.** State the project and get an explicit yes on the whole draft. Offer to revise any section.
-9. **Create it** only after the user confirms, using the tracker section below. Stop once the epic exists. Child tickets are created separately.
+7. **Present the draft.** Show the title (with the tracker file's prefix and section names applied), parent (or "standalone"), the project/workspace, and the description in a markdown code block. Propose a title and offer an alternative if the first is weak.
+8. **Confirm before creating.** Get an explicit yes on the whole draft, project and parent included. That one yes covers them; don't ask again at create time. Offer to revise any section.
+9. **Create it** only after the user confirms, following the tracker file's remaining steps (optional fields, create, link, return). Stop once the epic exists. Child tickets are created separately.
 
 ---
 
@@ -213,38 +213,6 @@ What doesn't work today:
 
 ---
 
-## Tracker: Jira (Atlassian MCP)
-
-1. **Cloud ID** -- Call `getAccessibleAtlassianResources` and use the Jira site's id.
-2. **Confirm the project** -- Use the configured default key, state it to the user, and get a yes. If they name another, call `getVisibleJiraProjects` with `searchString` and confirm it has an **Epic** issue type.
-3. **Verify the parent** -- If a key or URL was given, call `getJiraIssue` and check `issuetype.name` matches the level your org puts above epics (usually `Initiative`). If not, tell the user and ask again. Epics can sit directly under an Initiative only where the instance's hierarchy allows it; if `parent` is rejected for hierarchy reasons, report that rather than working around it.
-4. **Overlap check** -- `searchJiraIssuesUsingJql`, for example `issuetype = Epic AND parent = ABC-28` (or `project = ABC AND issuetype = Epic AND text ~ "keyword"` when standalone). Show likely matches.
-5. **Optional fields** -- Ask once, skip what they don't care about: assignee (via `lookupJiraAccountId`), labels, priority, due date, and any org-specific custom fields (look up IDs with `getJiraIssueTypeMetaWithFields`; never guess `customfield_*` IDs).
-6. **Create** -- `createJiraIssue` with `projectKey`, `issueTypeName: "Epic"`, `summary`, `description` (markdown), `contentFormat: "markdown"`, `parent` (omit if standalone), and `additional_fields` for step 5. If `parent` is rejected, retry with `additional_fields: { "parent": { "key": "<PARENT-KEY>" } }`.
-7. **Link dependencies** -- For each known dependency, `createIssueLink` (use `getIssueLinkTypes` if unsure). For "Blocks", `inwardIssue` is the blocker and `outwardIssue` is the blocked issue.
-8. **Return** -- Issue key, clickable URL (`https://<site>.atlassian.net/browse/KEY`), and the parent (or "standalone").
-
-Leave the Epic's Acceptance Criteria field empty.
-
-## Tracker: Asana
-
-Asana has no native Epic type. Ask the user (once) which representation their team uses, and default to the first:
-
-| Representation | Use when | Maps to |
-| --- | --- | --- |
-| **Project** | The epic has its own board, sections, and several tasks | Project description = epic description; child work = tasks |
-| **Parent task** | The epic is lightweight and lives inside an existing project | Task description = epic description; child work = subtasks or linked tasks |
-
-Steps:
-
-1. **Workspace and team/project** -- Use configured defaults, state them, get a yes. Confirm with the Asana tools (search projects/workspaces) rather than guessing GIDs.
-2. **Verify the parent** -- If the user named a Portfolio, Goal, or parent project, fetch it and confirm it exists. Projects can be added to a Portfolio and linked to a Goal; a parent task cannot be. Say so if their choice doesn't fit the representation.
-3. **Overlap check** -- Search projects (or tasks) in the workspace and portfolio for similar names. Show likely matches.
-4. **Optional fields** -- Owner/assignee, due date, custom fields (e.g. Priority, Team), tags. Ask once; look up field GIDs from the project rather than guessing.
-5. **Create** -- Create the project (with `notes`/description) or the task (with `notes` or `html_notes`). Asana descriptions do not render full Markdown: convert headings to bold lines, keep bullets, and replace `---` with blank lines, or use `html_notes` (`<h2>`, `<ul>`, `<strong>`) when the tool supports it.
-6. **Attach** -- Add the project to the named Portfolio and/or link the Goal. For dependencies, set task dependencies only between tasks; for project-level dependencies, name them in the Dependencies section with links.
-7. **Return** -- The Asana URL and where it sits (portfolio/goal, or standalone).
-
 ## Adding another tracker
 
-Keep Steps 0-2, the Workflow, Sections, and Always unchanged. Add a `Tracker:` section covering: how to confirm the project, verify the parent, check overlap, set optional fields, create with the description, link dependencies, and return the URL.
+Keep Steps 0-2, the Workflow, Sections, and Always unchanged. Add `trackers/<name>.md` covering, in the same order as the existing files: how to resolve the project, verify the parent, check overlap, set optional fields, create with the description, link dependencies, and return the URL. Tag each step with the SKILL.md step it serves, and add the tool-to-tracker mapping to Step 0.
